@@ -199,6 +199,16 @@ h1 {
     background-color: #f8f9fa;
 }
 
+.transcript-entry.source-microphone {
+    border-left-color: #007bff;
+    background-color: #e7f3ff;
+}
+
+.transcript-entry.source-system {
+    border-left-color: #28a745;
+    background-color: #e8f5e9;
+}
+
 .transcript-time {
     color: var(--primary-color);
     font-weight: 600;

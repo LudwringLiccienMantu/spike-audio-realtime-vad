@@ -88,20 +88,20 @@ class AudioCaptureManager {
         await this.captureMicrophone();
         await this.captureSystem();
         
-        // Crear un gain node para mezclar ambas fuentes
+        // Mezclar ambas fuentes en un solo canal usando GainNodes
         const micGain = this.audioContext.createGain();
-        const systemGain = this.audioContext.createGain();
+        const sysGain = this.audioContext.createGain();
         this.merger = this.audioContext.createGain();
         
-        // Ajustar volúmenes para mezcla balanceada
+        // Volumen balanceado para cada fuente
         micGain.gain.value = 0.7;
-        systemGain.gain.value = 0.7;
+        sysGain.gain.value = 0.7;
         
-        // Conectar las fuentes a través de los gain nodes al merger
+        // Conectar fuentes -> gains -> merger
         this.micSource.connect(micGain);
-        this.systemSource.connect(systemGain);
+        this.systemSource.connect(sysGain);
         micGain.connect(this.merger);
-        systemGain.connect(this.merger);
+        sysGain.connect(this.merger);
     }
 
     setupProcessor() {
@@ -113,6 +113,7 @@ class AudioCaptureManager {
             }
 
             try {
+                // Enviar audio binario directamente
                 this.ws.send(event.data);
             } catch (error) {
                 console.error('Error al enviar audio:', error);

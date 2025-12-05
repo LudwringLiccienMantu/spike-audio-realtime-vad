@@ -2,6 +2,7 @@ class AudioProcessor extends AudioWorkletProcessor {
     process(inputs, outputs, parameters) {
         const input = inputs[0];
         if (input.length > 0) {
+            // Siempre usar el primer canal (mono)
             const channelData = input[0];
             
             // Convertir Float32Array a Int16Array (PCM)
