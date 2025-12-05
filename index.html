@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html>
+<body>
+<h2>Transcripción en Realtime</h2>
+
+<div id="status" style="padding: 10px; margin: 10px 0; font-weight: bold;"></div>
+
+<button id="toggleButton" onclick="toggleAudio()">Iniciar Captura</button>
+
+<div id="log" style="white-space: pre-line; font-family: monospace; margin-top: 20px;"></div>
+
+<script>
+let socket = null;
+let audioContext = null;
+let processor = null;
+let source = null;
+let stream = null;
+let isCapturing = false;
+let reconnectAttempts = 0;
+const MAX_RECONNECT_ATTEMPTS = 5;
+
+function updateStatus(message, color = "#000") {
+    const statusDiv = document.getElementById("status");
+    statusDiv.textContent = message;
+    statusDiv.style.color = color;
+}
+
+function connectWebSocket() {
+    socket = new WebSocket("ws://localhost:8000/ws/audio");
+    
+    socket.onopen = () => {
+        updateStatus("✅ Conectado al servidor", "#28a745");
+        reconnectAttempts = 0;
+    };
+
+    socket.onclose = () => {
+        updateStatus("❌ Desconectado del servidor", "#dc3545");
+        
+        // Detener captura si está activa
+        if (isCapturing) {
+            stopAudio();
+        }
+        
+        // Intentar reconexión automática
+        if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            reconnectAttempts++;
+            updateStatus(`🔄 Reconectando (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...`, "#ffc107");
+            setTimeout(connectWebSocket, 2000);
+        } else {
+            updateStatus("⚠️ Error de conexión. Recarga la página.", "#dc3545");
+        }
+    };
+
+    socket.onerror = (error) => {
+        updateStatus("⚠️ Error en la conexión", "#dc3545");
+    };
+
+    socket.onmessage = (event) => {
+        let data = JSON.parse(event.data);
+        
+        if (data.type === "transcript" && data.text) {
+            document.getElementById("log").textContent += 
+                `\n[${data.latency_ms} ms] ${data.text}`;
+        }
+    };
+}
+
+// Conectar al cargar la página
+connectWebSocket();
+
+async function startAudio() {
+    try {
+        // Verificar que el WebSocket esté conectado
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+            alert("El servidor no está conectado. Por favor, espera un momento e intenta de nuevo.");
+            return;
+        }
+        
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioContext = new AudioContext({ sampleRate: 16000 });
+        
+        // Cargar el AudioWorklet
+        await audioContext.audioWorklet.addModule('audio-processor.js');
+        
+        source = audioContext.createMediaStreamSource(stream);
+        processor = new AudioWorkletNode(audioContext, 'audio-processor');
+        
+        // Recibir datos del worklet
+        processor.port.onmessage = (event) => {
+            // Verificar que el WebSocket esté abierto antes de enviar
+            if (socket.readyState !== WebSocket.OPEN) {
+                stopAudio();
+                return;
+            }
+            
+            try {
+                socket.send(event.data);
+            } catch (error) {
+                stopAudio();
+            }
+        };
+        
+        source.connect(processor);
+        processor.connect(audioContext.destination);
+        
+        isCapturing = true;
+        document.getElementById("toggleButton").textContent = "Detener Captura";
+        updateStatus("🎤 Capturando audio...", "#007bff");
+    } catch (error) {
+        alert("Error al acceder al micrófono: " + error.message);
+    }
+}
+
+function stopAudio() {
+    if (processor) {
+        processor.disconnect();
+        processor = null;
+    }
+    if (source) {
+        source.disconnect();
+        source = null;
+    }
+    if (audioContext) {
+        audioContext.close();
+        audioContext = null;
+    }
+    if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+    }
+    
+    isCapturing = false;
+    document.getElementById("toggleButton").textContent = "Iniciar Captura";
+    
+    // Restaurar el estado de conexión
+    if (socket && socket.readyState === WebSocket.OPEN) {
+        updateStatus("✅ Conectado al servidor", "#28a745");
+    }
+}
+
+function toggleAudio() {
+    if (isCapturing) {
+        stopAudio();
+    } else {
+        startAudio();
+    }
+}
+</script>
+</body>
+</html>
