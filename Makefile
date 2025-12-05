@@ -8,18 +8,17 @@ BACKEND_PORT := 8000
 FRONTEND_PORT := 5500
 
 activate:
-	@echo "Para activar el entorno virtual, ejecuta:"
-	@echo "source $(VENV)/bin/activate"
+	source .venv/bin/activate
 
 backend: activate
 	source $(VENV)/bin/activate && $(UVICORN) $(SERVER) --host 0.0.0.0 --port $(BACKEND_PORT) --reload
 
 frontend: activate
-	source $(VENV)/bin/activate && $(PYTHON) -m http.server $(FRONTEND_PORT)
+	source $(VENV)/bin/activate && $(PYTHON) http_server.py
 
 run: activate
 	source $(VENV)/bin/activate && $(UVICORN) $(SERVER) --host 0.0.0.0 --port $(BACKEND_PORT) --reload & \
-	python3 -m http.server $(FRONTEND_PORT)
+	$(PYTHON) http_server.py
 
 help:
 	@echo "make activate  -> Muestra cómo activar el entorno virtual"
