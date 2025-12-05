@@ -56,14 +56,30 @@ class TranscriptionApp {
         try {
             this.ui.setButtonDisabled(true);
             
-            await this.audio.start();
+            // Obtener la fuente de audio seleccionada
+            const audioSource = document.getElementById('audio-source').value;
+            
+            await this.audio.start(audioSource);
             
             this.ui.updateButton(true);
-            this.ui.updateStatus('capturing', '🎤 Capturando audio...');
+            
+            // Actualizar el mensaje según la fuente
+            let statusMessage = '🎤 Capturando audio...';
+            if (audioSource === 'system') {
+                statusMessage = '🖥️ Capturando audio del sistema...';
+            } else if (audioSource === 'both') {
+                statusMessage = '🎤🖥️ Capturando micrófono y sistema...';
+            }
+            
+            this.ui.updateStatus('capturing', statusMessage);
             this.ui.setButtonDisabled(false);
         } catch (error) {
             console.error('Error al iniciar captura:', error);
-            this.ui.showError('Error al acceder al micrófono: ' + error.message);
+            let errorMsg = 'Error al acceder al audio: ' + error.message;
+            if (error.name === 'NotAllowedError') {
+                errorMsg = 'Permiso denegado. Por favor, permite el acceso al audio.';
+            }
+            this.ui.showError(errorMsg);
             this.ui.setButtonDisabled(false);
         }
     }

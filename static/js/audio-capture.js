@@ -5,56 +5,40 @@
 class AudioCaptureManager {
     constructor(webSocketManager) {
         this.ws = webSocketManager;
-        this.stream = null;
+        this.micStream = null;
+        this.systemStream = null;
         this.audioContext = null;
-        this.source = null;
+        this.micSource = null;
+        this.systemSource = null;
+        this.merger = null;
         this.processor = null;
         this.isCapturing = false;
     }
 
-    async start() {
+    async start(audioSource = 'microphone') {
         if (!this.ws.isOpen()) {
             throw new Error('WebSocket no está conectado');
         }
 
         try {
-            // Solicitar acceso al micrófono
-            this.stream = await navigator.mediaDevices.getUserMedia({ 
-                audio: {
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: true
-                } 
-            });
-
             // Crear contexto de audio
             this.audioContext = new AudioContext({ sampleRate: 16000 });
 
+            // Capturar según la fuente seleccionada
+            if (audioSource === 'microphone') {
+                await this.captureMicrophone();
+            } else if (audioSource === 'system') {
+                await this.captureSystem();
+            } else if (audioSource === 'both') {
+                await this.captureBoth();
+            }
+
             // Cargar el AudioWorklet
             await this.audioContext.audioWorklet.addModule('static/worklets/audio-processor.js');
-
-            // Crear nodos de audio
-            this.source = this.audioContext.createMediaStreamSource(this.stream);
             this.processor = new AudioWorkletNode(this.audioContext, 'audio-processor');
 
-            // Recibir datos del worklet y enviar por WebSocket
-            this.processor.port.onmessage = (event) => {
-                if (!this.ws.isOpen()) {
-                    this.stop();
-                    return;
-                }
-
-                try {
-                    this.ws.send(event.data);
-                } catch (error) {
-                    console.error('Error al enviar audio:', error);
-                    this.stop();
-                }
-            };
-
-            // Conectar nodos
-            this.source.connect(this.processor);
-            this.processor.connect(this.audioContext.destination);
+            // Configurar el procesador
+            this.setupProcessor();
 
             this.isCapturing = true;
             return true;
@@ -63,6 +47,92 @@ class AudioCaptureManager {
             this.cleanup();
             throw error;
         }
+    }
+
+    async captureMicrophone() {
+        this.micStream = await navigator.mediaDevices.getUserMedia({ 
+            audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true
+            } 
+        });
+        this.micSource = this.audioContext.createMediaStreamSource(this.micStream);
+    }
+
+    async captureSystem() {
+        this.systemStream = await navigator.mediaDevices.getDisplayMedia({
+            video: {
+                displaySurface: "monitor",
+                width: 1,
+                height: 1
+            },
+            audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false
+            }
+        });
+        
+        // Detener el video inmediatamente (solo queremos audio)
+        const videoTrack = this.systemStream.getVideoTracks()[0];
+        if (videoTrack) {
+            videoTrack.stop();
+            this.systemStream.removeTrack(videoTrack);
+        }
+        
+        this.systemSource = this.audioContext.createMediaStreamSource(this.systemStream);
+    }
+
+    async captureBoth() {
+        await this.captureMicrophone();
+        await this.captureSystem();
+        
+        // Crear un gain node para mezclar ambas fuentes
+        const micGain = this.audioContext.createGain();
+        const systemGain = this.audioContext.createGain();
+        this.merger = this.audioContext.createGain();
+        
+        // Ajustar volúmenes para mezcla balanceada
+        micGain.gain.value = 0.7;
+        systemGain.gain.value = 0.7;
+        
+        // Conectar las fuentes a través de los gain nodes al merger
+        this.micSource.connect(micGain);
+        this.systemSource.connect(systemGain);
+        micGain.connect(this.merger);
+        systemGain.connect(this.merger);
+    }
+
+    setupProcessor() {
+        // Recibir datos del worklet y enviar por WebSocket
+        this.processor.port.onmessage = (event) => {
+            if (!this.ws.isOpen()) {
+                this.stop();
+                return;
+            }
+
+            try {
+                this.ws.send(event.data);
+            } catch (error) {
+                console.error('Error al enviar audio:', error);
+                this.stop();
+            }
+        };
+
+        // Conectar la fuente apropiada al procesador
+        if (this.merger) {
+            // Ambas fuentes
+            this.merger.connect(this.processor);
+        } else if (this.micSource) {
+            // Solo micrófono
+            this.micSource.connect(this.processor);
+        } else if (this.systemSource) {
+            // Solo sistema
+            this.systemSource.connect(this.processor);
+        }
+
+        this.processor.connect(this.audioContext.destination);
     }
 
     stop() {
@@ -76,9 +146,19 @@ class AudioCaptureManager {
             this.processor = null;
         }
 
-        if (this.source) {
-            this.source.disconnect();
-            this.source = null;
+        if (this.merger) {
+            this.merger.disconnect();
+            this.merger = null;
+        }
+
+        if (this.micSource) {
+            this.micSource.disconnect();
+            this.micSource = null;
+        }
+
+        if (this.systemSource) {
+            this.systemSource.disconnect();
+            this.systemSource = null;
         }
 
         if (this.audioContext) {
@@ -86,9 +166,14 @@ class AudioCaptureManager {
             this.audioContext = null;
         }
 
-        if (this.stream) {
-            this.stream.getTracks().forEach(track => track.stop());
-            this.stream = null;
+        if (this.micStream) {
+            this.micStream.getTracks().forEach(track => track.stop());
+            this.micStream = null;
+        }
+
+        if (this.systemStream) {
+            this.systemStream.getTracks().forEach(track => track.stop());
+            this.systemStream = null;
         }
     }
 

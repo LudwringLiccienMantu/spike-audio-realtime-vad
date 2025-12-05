@@ -19,6 +19,15 @@
             </div>
 
             <div class="controls">
+                <div class="audio-source-selector">
+                    <label for="audio-source">Fuente de Audio:</label>
+                    <select id="audio-source" class="source-select">
+                        <option value="microphone">Micrófono</option>
+                        <option value="system">Audio del Sistema</option>
+                        <option value="both">Ambos (Micrófono + Sistema)</option>
+                    </select>
+                </div>
+                
                 <button id="toggle-button" class="btn btn-primary">
                     Iniciar Captura
                 </button>
