@@ -12,6 +12,9 @@ class AudioCaptureManager {
         this.systemSource = null;
         this.merger = null;
         this.processor = null;
+        this.micProcessor = null;
+        this.sysProcessor = null;
+        this.separateChannels = false;
         this.isCapturing = false;
     }
 
@@ -35,7 +38,11 @@ class AudioCaptureManager {
 
             // Cargar el AudioWorklet
             await this.audioContext.audioWorklet.addModule('static/worklets/audio-processor.js');
-            this.processor = new AudioWorkletNode(this.audioContext, 'audio-processor');
+            
+            // Crear procesador solo si no es modo dual
+            if (!this.separateChannels) {
+                this.processor = new AudioWorkletNode(this.audioContext, 'audio-processor');
+            }
 
             // Configurar el procesador
             this.setupProcessor();
@@ -88,23 +95,60 @@ class AudioCaptureManager {
         await this.captureMicrophone();
         await this.captureSystem();
         
-        // Crear un gain node para mezclar ambas fuentes
-        const micGain = this.audioContext.createGain();
-        const systemGain = this.audioContext.createGain();
-        this.merger = this.audioContext.createGain();
-        
-        // Ajustar volúmenes para mezcla balanceada
-        micGain.gain.value = 0.7;
-        systemGain.gain.value = 0.7;
-        
-        // Conectar las fuentes a través de los gain nodes al merger
-        this.micSource.connect(micGain);
-        this.systemSource.connect(systemGain);
-        micGain.connect(this.merger);
-        systemGain.connect(this.merger);
+        // En modo "both", usamos procesadores separados para cada fuente
+        // Se configurarán en setupProcessor()
+        this.separateChannels = true;
     }
 
     setupProcessor() {
+        if (this.separateChannels) {
+            // Modo dual: procesadores separados para cada fuente
+            this.setupDualProcessors();
+        } else {
+            // Modo single: un solo procesador
+            this.setupSingleProcessor();
+        }
+    }
+
+    async setupDualProcessors() {
+        // Crear procesador para micrófono
+        this.micProcessor = new AudioWorkletNode(this.audioContext, 'audio-processor');
+        this.micProcessor.port.onmessage = (event) => {
+            if (!this.ws.isOpen()) {
+                this.stop();
+                return;
+            }
+            // Enviar con prefijo de fuente
+            const header = new Uint8Array([0x01]); // 0x01 = micrófono
+            const audioData = new Uint8Array(event.data);
+            const combined = new Uint8Array(header.length + audioData.length);
+            combined.set(header);
+            combined.set(audioData, header.length);
+            this.ws.send(combined.buffer);
+        };
+        this.micSource.connect(this.micProcessor);
+        this.micProcessor.connect(this.audioContext.destination);
+
+        // Crear procesador para sistema
+        this.sysProcessor = new AudioWorkletNode(this.audioContext, 'audio-processor');
+        this.sysProcessor.port.onmessage = (event) => {
+            if (!this.ws.isOpen()) {
+                this.stop();
+                return;
+            }
+            // Enviar con prefijo de fuente
+            const header = new Uint8Array([0x02]); // 0x02 = sistema
+            const audioData = new Uint8Array(event.data);
+            const combined = new Uint8Array(header.length + audioData.length);
+            combined.set(header);
+            combined.set(audioData, header.length);
+            this.ws.send(combined.buffer);
+        };
+        this.systemSource.connect(this.sysProcessor);
+        this.sysProcessor.connect(this.audioContext.destination);
+    }
+
+    setupSingleProcessor() {
         // Recibir datos del worklet y enviar por WebSocket
         this.processor.port.onmessage = (event) => {
             if (!this.ws.isOpen()) {
@@ -113,7 +157,20 @@ class AudioCaptureManager {
             }
 
             try {
-                this.ws.send(event.data);
+                // Enviar con prefijo según la fuente activa
+                let sourceId = 0x00; // default/mixed
+                if (this.micSource && !this.systemSource) {
+                    sourceId = 0x01; // micrófono
+                } else if (this.systemSource && !this.micSource) {
+                    sourceId = 0x02; // sistema
+                }
+                
+                const header = new Uint8Array([sourceId]);
+                const audioData = new Uint8Array(event.data);
+                const combined = new Uint8Array(header.length + audioData.length);
+                combined.set(header);
+                combined.set(audioData, header.length);
+                this.ws.send(combined.buffer);
             } catch (error) {
                 console.error('Error al enviar audio:', error);
                 this.stop();
@@ -146,6 +203,16 @@ class AudioCaptureManager {
             this.processor = null;
         }
 
+        if (this.micProcessor) {
+            this.micProcessor.disconnect();
+            this.micProcessor = null;
+        }
+
+        if (this.sysProcessor) {
+            this.sysProcessor.disconnect();
+            this.sysProcessor = null;
+        }
+
         if (this.merger) {
             this.merger.disconnect();
             this.merger = null;
@@ -175,6 +242,8 @@ class AudioCaptureManager {
             this.systemStream.getTracks().forEach(track => track.stop());
             this.systemStream = null;
         }
+
+        this.separateChannels = false;
     }
 
     getState() {

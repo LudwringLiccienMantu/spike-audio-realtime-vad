@@ -40,7 +40,7 @@ class TranscriptionApp {
 
     handleMessage(data) {
         if (data.type === 'transcript' && data.text) {
-            this.ui.addTranscript(data.text, data.latency_ms);
+            this.ui.addTranscript(data.text, data.latency_ms, data.source);
         }
     }
 

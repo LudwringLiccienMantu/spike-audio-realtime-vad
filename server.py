@@ -34,8 +34,19 @@ FRAME_SIZE = int(SAMPLE_RATE * FRAME_DURATION_MS / 1000)
 # -----------------------------
 # BUFFER ADAPTATIVO Y ESTADO
 # -----------------------------
+
+# Mapeo de fuentes de audio
+AUDIO_SOURCES = {
+    0x00: "mixto",
+    0x01: "micrófono",
+    0x02: "sistema"
+}
+
+
 class AudioSession:
-    def __init__(self):
+    def __init__(self, source_id=0x00):
+        self.source_id = source_id
+        self.source_name = AUDIO_SOURCES.get(source_id, "desconocido")
         self.buffer = bytearray()
         self.voice_buffer = bytearray()  # Buffer para acumular audio de voz
         self.silence_frames = 0
@@ -63,7 +74,7 @@ class AudioSession:
 # -----------------------------
 # TRANSCRIPCIÓN POR SILENCIO (no por chunks fijos)
 # -----------------------------
-async def transcribe_audio(audio_bytes):
+async def transcribe_audio(audio_bytes, source_name="micrófono"):
     """Envuelve Whisper y registra duración real."""
     start = time.time()
 
@@ -94,14 +105,32 @@ async def transcribe_audio(audio_bytes):
 @app.websocket("/ws/audio")
 async def websocket_audio(ws: WebSocket):
     await ws.accept()
-    session = AudioSession()
+    
+    # Crear sesiones separadas para cada fuente de audio
+    sessions = {
+        0x00: AudioSession(0x00),  # mixto
+        0x01: AudioSession(0x01),  # micrófono
+        0x02: AudioSession(0x02),  # sistema
+    }
 
     await ws.send_json({"status": "ready"})
 
     while True:
         msg = await ws.receive_bytes()
-
-        session.add_audio(msg)
+        
+        # Extraer el identificador de fuente (primer byte)
+        if len(msg) < 2:
+            continue
+            
+        source_id = msg[0]
+        audio_data = msg[1:]
+        
+        # Obtener o crear sesión para esta fuente
+        if source_id not in sessions:
+            source_id = 0x00  # fallback a mixto
+        
+        session = sessions[source_id]
+        session.add_audio(audio_data)
         frames = session.get_frames()
 
         for frame in frames:
@@ -135,11 +164,15 @@ async def websocket_audio(ws: WebSocket):
 
                 # Solo transcribir si hay suficiente audio
                 if len(buffered_audio) > 0:
-                    text, latency_ms, segments_ts = await transcribe_audio(buffered_audio)
+                    text, latency_ms, segments_ts = await transcribe_audio(
+                        buffered_audio, 
+                        session.source_name
+                    )
 
                     await ws.send_json({
                         "type": "transcript",
                         "text": text,
+                        "source": session.source_name,
                         "latency_ms": latency_ms,
                         "server_ts": timestamp,
                         "segments": segments_ts

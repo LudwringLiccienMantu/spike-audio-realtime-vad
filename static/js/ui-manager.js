@@ -31,9 +31,17 @@ class UIManager {
         }
     }
 
-    addTranscript(text, latency) {
+    addTranscript(text, latency, source = null) {
         const entry = document.createElement('div');
         entry.className = 'transcript-entry';
+        
+        // Agregar etiqueta de fuente si está disponible
+        if (source) {
+            const sourceSpan = document.createElement('span');
+            sourceSpan.className = `transcript-source source-${source.replace('ó', 'o')}`;
+            sourceSpan.textContent = `[${source.charAt(0).toUpperCase() + source.slice(1)}]`;
+            entry.appendChild(sourceSpan);
+        }
         
         const timeSpan = document.createElement('span');
         timeSpan.className = 'transcript-time';

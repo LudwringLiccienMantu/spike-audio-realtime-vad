@@ -205,6 +205,29 @@ h1 {
     margin-right: 0.5rem;
 }
 
+.transcript-source {
+    font-weight: 600;
+    margin-right: 0.5rem;
+    padding: 0.1rem 0.3rem;
+    border-radius: 3px;
+    font-size: 0.85em;
+}
+
+.transcript-source.source-microfono {
+    background-color: #d4edda;
+    color: #155724;
+}
+
+.transcript-source.source-sistema {
+    background-color: #cce5ff;
+    color: #004085;
+}
+
+.transcript-source.source-mixto {
+    background-color: #fff3cd;
+    color: #856404;
+}
+
 .transcript-text {
     color: var(--dark-color);
 }
