@@ -3,7 +3,9 @@ Servicio de transcripción que orquesta VAD y Transcriptor.
 Single Responsibility Principle (SRP): Orquesta la transcripción.
 Dependency Inversion Principle (DIP): Depende de abstracciones, no de implementaciones concretas.
 """
+import asyncio
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -44,6 +46,9 @@ class TranscriptionService:
     cambiar implementaciones sin modificar esta clase.
     """
     
+    # Thread pool compartido para todas las transcripciones
+    _executor: ThreadPoolExecutor | None = None
+    
     def __init__(
         self,
         transcriber: ITranscriber,
@@ -61,6 +66,10 @@ class TranscriptionService:
         self._transcriber = transcriber
         self._vad = vad
         self._sample_rate = sample_rate
+        
+        # Inicializar executor si no existe
+        if TranscriptionService._executor is None:
+            TranscriptionService._executor = ThreadPoolExecutor(max_workers=2)
     
     @property
     def transcriber(self) -> ITranscriber:
@@ -111,9 +120,15 @@ class TranscriptionService:
         """
         Versión asíncrona de transcribe.
         
-        Aunque Whisper es síncrono, esto permite integración
-        con el event loop de asyncio sin bloquear.
+        Usa run_in_executor para ejecutar Whisper en un thread separado,
+        evitando bloquear el event loop de asyncio.
         """
-        # En una implementación más avanzada, esto podría usar
-        # run_in_executor para no bloquear el event loop
-        return self.transcribe(audio_bytes, source_name)
+        loop = asyncio.get_running_loop()
+        
+        # Ejecutar transcripción en thread pool para no bloquear
+        return await loop.run_in_executor(
+            TranscriptionService._executor,
+            self.transcribe,
+            audio_bytes,
+            source_name
+        )
