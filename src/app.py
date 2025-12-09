@@ -13,6 +13,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .container import get_container
 from .config import config
+from .logger import get_logger, setup_logging
+
+# Configurar logging al importar el módulo
+setup_logging("INFO")
+logger = get_logger("app")
 
 
 def create_app() -> FastAPI:
@@ -67,7 +72,7 @@ def register_routes(app: FastAPI) -> None:
         source_names = {0x00: "mixto", 0x01: "micrófono", 0x02: "sistema"}
         
         await ws.send_json({"status": "ready"})
-        print("✅ WebSocket conectado, esperando audio...")
+        logger.info("WebSocket conectado, esperando audio...")
         
         try:
             while True:
@@ -85,8 +90,10 @@ def register_routes(app: FastAPI) -> None:
                 if source_id in packet_counts:
                     packet_counts[source_id] += 1
                     if packet_counts[source_id] % 100 == 1:
-                        print(f"📦 [{source_names.get(source_id, 'desconocido')}] "
-                              f"Paquete #{packet_counts[source_id]}, {len(audio_data)} bytes")
+                        logger.debug(
+                            f"[{source_names.get(source_id, 'desconocido')}] "
+                            f"Paquete #{packet_counts[source_id]}, {len(audio_data)} bytes"
+                        )
                 
                 # Obtener sesión para esta fuente
                 session = session_manager.get_session(source_id)
@@ -98,8 +105,10 @@ def register_routes(app: FastAPI) -> None:
                     should_transcribe, buffered_audio = session.process_frame(frame, is_speech)
                     
                     if should_transcribe and buffered_audio:
-                        print(f"🎤 Transcribiendo audio de [{session.source_name}], "
-                              f"{len(buffered_audio)} bytes...")
+                        logger.info(
+                            f"Transcribiendo audio de [{session.source_name}], "
+                            f"{len(buffered_audio)} bytes..."
+                        )
                         
                         # Transcribir y enviar resultado
                         response = await service.transcribe_async(
@@ -108,8 +117,10 @@ def register_routes(app: FastAPI) -> None:
                         )
                         
                         if response.text:
-                            print(f"✅ [{session.source_name}] \"{response.text}\" "
-                                  f"({response.latency_ms}ms)")
+                            logger.info(
+                                f"[{session.source_name}] \"{response.text}\" "
+                                f"({response.latency_ms}ms)"
+                            )
                         
                         await ws.send_json({
                             "type": "transcript",
@@ -121,7 +132,7 @@ def register_routes(app: FastAPI) -> None:
                         })
         
         except WebSocketDisconnect:
-            # Cliente desconectado - limpiar recursos
+            logger.info("Cliente desconectado")
             session_manager.reset_all()
 
 

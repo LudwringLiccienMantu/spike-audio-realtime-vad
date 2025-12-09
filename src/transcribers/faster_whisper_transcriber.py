@@ -8,6 +8,9 @@ from faster_whisper import WhisperModel
 
 from ..interfaces import TranscriptionResult
 from ..config import TranscriberConfig
+from ..logger import get_logger
+
+logger = get_logger("transcriber")
 
 
 class FasterWhisperTranscriber:
@@ -27,11 +30,16 @@ class FasterWhisperTranscriber:
             config = TranscriberConfig()
         
         self._config = config
+        logger.info(
+            f"Cargando modelo Whisper: {config.model_name} "
+            f"(device={config.device}, compute={config.compute_type})"
+        )
         self._model = WhisperModel(
             config.model_name,
             device=config.device,
             compute_type=config.compute_type
         )
+        logger.info("Modelo Whisper cargado correctamente")
     
     @property
     def model_name(self) -> str:

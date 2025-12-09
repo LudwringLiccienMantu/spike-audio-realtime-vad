@@ -5,6 +5,9 @@ Single Responsibility Principle (SRP): Solo se encarga de detectar voz.
 import webrtcvad
 
 from ..config import VADConfig
+from ..logger import get_logger
+
+logger = get_logger("vad")
 
 
 class WebRTCVoiceDetector:
@@ -26,6 +29,7 @@ class WebRTCVoiceDetector:
         self._config = config
         self._vad = webrtcvad.Vad()
         self._vad.set_mode(config.mode)
+        logger.info(f"VAD inicializado con modo {config.mode}")
     
     @property
     def mode(self) -> int:

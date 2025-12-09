@@ -12,6 +12,9 @@ from .transcribers import FasterWhisperTranscriber
 from .vad import WebRTCVoiceDetector
 from .audio import AudioSessionManager
 from .services import TranscriptionService
+from .logger import get_logger
+
+logger = get_logger("container")
 
 
 class DependencyContainer:
@@ -48,6 +51,7 @@ class DependencyContainer:
         sobrescribe esta propiedad.
         """
         if self._transcriber is None:
+            logger.info("Inicializando transcriptor...")
             self._transcriber = FasterWhisperTranscriber(self._config.transcriber)
         return self._transcriber
     
@@ -60,6 +64,7 @@ class DependencyContainer:
         sobrescribe esta propiedad.
         """
         if self._vad is None:
+            logger.info("Inicializando VAD...")
             self._vad = WebRTCVoiceDetector(self._config.vad)
         return self._vad
     
