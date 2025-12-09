@@ -68,27 +68,41 @@ class AudioCaptureManager {
     }
 
     async captureSystem() {
-        this.systemStream = await navigator.mediaDevices.getDisplayMedia({
-            video: {
-                displaySurface: "monitor",
-                width: 1,
-                height: 1
-            },
-            audio: {
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false
+        try {
+            this.systemStream = await navigator.mediaDevices.getDisplayMedia({
+                video: {
+                    displaySurface: "monitor",
+                    width: 1,
+                    height: 1
+                },
+                audio: true,  // Solicitar audio del sistema
+                systemAudio: "include",  // Chrome 105+
+                selfBrowserSurface: "exclude",
+                surfaceSwitching: "exclude"
+            });
+            
+            // Verificar que hay audio track disponible
+            const audioTracks = this.systemStream.getAudioTracks();
+            console.log('Audio tracks del sistema:', audioTracks.length, audioTracks);
+            
+            if (audioTracks.length === 0) {
+                throw new Error('No se pudo capturar audio del sistema. Asegúrate de marcar "Compartir audio del sistema" en el diálogo.');
             }
-        });
-        
-        // Detener el video inmediatamente (solo queremos audio)
-        const videoTrack = this.systemStream.getVideoTracks()[0];
-        if (videoTrack) {
-            videoTrack.stop();
-            this.systemStream.removeTrack(videoTrack);
+            
+            // Detener el video inmediatamente (solo queremos audio)
+            const videoTrack = this.systemStream.getVideoTracks()[0];
+            if (videoTrack) {
+                videoTrack.stop();
+                this.systemStream.removeTrack(videoTrack);
+            }
+            
+            this.systemSource = this.audioContext.createMediaStreamSource(this.systemStream);
+            console.log('✅ Audio del sistema capturado correctamente');
+            
+        } catch (error) {
+            console.error('Error capturando audio del sistema:', error);
+            throw new Error('Error al capturar audio del sistema: ' + error.message);
         }
-        
-        this.systemSource = this.audioContext.createMediaStreamSource(this.systemStream);
     }
 
     async captureBoth() {
@@ -113,10 +127,15 @@ class AudioCaptureManager {
     async setupDualProcessors() {
         // Crear procesador para micrófono
         this.micProcessor = new AudioWorkletNode(this.audioContext, 'audio-processor');
+        let micPacketCount = 0;
         this.micProcessor.port.onmessage = (event) => {
             if (!this.ws.isOpen()) {
                 this.stop();
                 return;
+            }
+            micPacketCount++;
+            if (micPacketCount % 50 === 1) {
+                console.log(`[MIC] Paquete #${micPacketCount}, tamaño: ${event.data.byteLength} bytes`);
             }
             // Enviar con prefijo de fuente
             const header = new Uint8Array([0x01]); // 0x01 = micrófono
@@ -128,13 +147,19 @@ class AudioCaptureManager {
         };
         this.micSource.connect(this.micProcessor);
         this.micProcessor.connect(this.audioContext.destination);
+        console.log('✅ Procesador de micrófono configurado');
 
         // Crear procesador para sistema
         this.sysProcessor = new AudioWorkletNode(this.audioContext, 'audio-processor');
+        let sysPacketCount = 0;
         this.sysProcessor.port.onmessage = (event) => {
             if (!this.ws.isOpen()) {
                 this.stop();
                 return;
+            }
+            sysPacketCount++;
+            if (sysPacketCount % 50 === 1) {
+                console.log(`[SISTEMA] Paquete #${sysPacketCount}, tamaño: ${event.data.byteLength} bytes`);
             }
             // Enviar con prefijo de fuente
             const header = new Uint8Array([0x02]); // 0x02 = sistema
@@ -146,9 +171,13 @@ class AudioCaptureManager {
         };
         this.systemSource.connect(this.sysProcessor);
         this.sysProcessor.connect(this.audioContext.destination);
+        console.log('✅ Procesador de sistema configurado');
     }
 
     setupSingleProcessor() {
+        let packetCount = 0;
+        const sourceType = this.micSource ? 'MIC' : (this.systemSource ? 'SISTEMA' : 'DESCONOCIDO');
+        
         // Recibir datos del worklet y enviar por WebSocket
         this.processor.port.onmessage = (event) => {
             if (!this.ws.isOpen()) {
@@ -157,6 +186,11 @@ class AudioCaptureManager {
             }
 
             try {
+                packetCount++;
+                if (packetCount % 50 === 1) {
+                    console.log(`[${sourceType}] Paquete #${packetCount}, tamaño: ${event.data.byteLength} bytes`);
+                }
+                
                 // Enviar con prefijo según la fuente activa
                 let sourceId = 0x00; // default/mixed
                 if (this.micSource && !this.systemSource) {
@@ -181,12 +215,17 @@ class AudioCaptureManager {
         if (this.merger) {
             // Ambas fuentes
             this.merger.connect(this.processor);
+            console.log('✅ Procesador conectado a merger (ambas fuentes)');
         } else if (this.micSource) {
             // Solo micrófono
             this.micSource.connect(this.processor);
+            console.log('✅ Procesador conectado a micrófono');
         } else if (this.systemSource) {
             // Solo sistema
             this.systemSource.connect(this.processor);
+            console.log('✅ Procesador conectado a sistema');
+        } else {
+            console.error('❌ No hay fuente de audio disponible para conectar');
         }
 
         this.processor.connect(this.audioContext.destination);

@@ -13,19 +13,30 @@ class WebSocketManager {
     }
 
     connect() {
-        this.socket = new WebSocket(this.url);
+        console.log('🔌 Conectando a WebSocket:', this.url);
+        
+        try {
+            this.socket = new WebSocket(this.url);
+        } catch (error) {
+            console.error('❌ Error al crear WebSocket:', error);
+            this.updateStatus('disconnected', '⚠️ Error al crear conexión');
+            return;
+        }
 
         this.socket.onopen = () => {
+            console.log('✅ WebSocket conectado');
             this.reconnectAttempts = 0;
             this.updateStatus('connected', '✅ Conectado al servidor');
         };
 
-        this.socket.onclose = () => {
+        this.socket.onclose = (event) => {
+            console.log('🔌 WebSocket cerrado:', event.code, event.reason);
             this.updateStatus('disconnected', '❌ Desconectado del servidor');
             this.attemptReconnect();
         };
 
-        this.socket.onerror = () => {
+        this.socket.onerror = (error) => {
+            console.error('❌ Error en WebSocket:', error);
             this.updateStatus('disconnected', '⚠️ Error en la conexión');
         };
 

@@ -9,7 +9,13 @@ import UIManager from './ui-manager.js';
 class TranscriptionApp {
     constructor() {
         this.ui = new UIManager();
-        this.ws = new WebSocketManager('ws://localhost:8000/ws/audio');
+        // Usar el mismo host pero con puerto 8000 para WebSocket
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsHost = window.location.hostname;
+        const wsUrl = `${wsProtocol}//${wsHost}:8000/ws/audio`;
+        console.log('WebSocket URL:', wsUrl);
+        
+        this.ws = new WebSocketManager(wsUrl);
         this.audio = new AudioCaptureManager(this.ws);
         
         this.initialize();
