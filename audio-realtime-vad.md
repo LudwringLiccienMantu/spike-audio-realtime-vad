@@ -190,8 +190,193 @@ stateDiagram-v2
 
 #### 1. Captura de Audio
 El navegador captura audio usando las APIs de Web Audio:
-- **getUserMedia**: Para el micrófono
-- **getDisplayMedia**: Para el audio del sistema (requiere compartir pantalla)
+- **getUserMedia**: Para el micrófono (voz del operador)
+- **getDisplayMedia**: Para el audio del sistema (voz del cliente por softphone)
+
+**Captura Dual - Micrófono y Sistema por Separado:**
+
+Cuando se selecciona "Ambos", el sistema crea **dos pipelines de audio independientes**, cada uno con su propio procesador:
+
+```mermaid
+graph TB
+    subgraph "🎤 Pipeline Micrófono (Operador)"
+        MIC_API[navigator.mediaDevices<br/>.getUserMedia]
+        MIC_STREAM[MediaStream<br/>Micrófono]
+        MIC_SOURCE[MediaStreamSource]
+        MIC_WORKLET[AudioWorkletNode<br/>Mic Processor]
+        MIC_HEADER["Header: 0x01"]
+    end
+    
+    subgraph "🖥️ Pipeline Sistema (Cliente)"
+        SYS_API[navigator.mediaDevices<br/>.getDisplayMedia]
+        SYS_STREAM[MediaStream<br/>Audio Sistema]
+        SYS_SOURCE[MediaStreamSource]
+        SYS_WORKLET[AudioWorkletNode<br/>Sys Processor]
+        SYS_HEADER["Header: 0x02"]
+    end
+    
+    subgraph "📡 WebSocket"
+        WS[Servidor Backend]
+    end
+    
+    MIC_API --> MIC_STREAM --> MIC_SOURCE --> MIC_WORKLET
+    MIC_WORKLET --> MIC_HEADER --> WS
+    
+    SYS_API --> SYS_STREAM --> SYS_SOURCE --> SYS_WORKLET
+    SYS_WORKLET --> SYS_HEADER --> WS
+```
+
+**Código de captura por fuente:**
+
+```javascript
+// 🎤 Captura de Micrófono (Operador)
+async captureMicrophone() {
+    this.micStream = await navigator.mediaDevices.getUserMedia({ 
+        audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+        } 
+    });
+    this.micSource = this.audioContext.createMediaStreamSource(this.micStream);
+}
+
+// 🖥️ Captura de Sistema (Cliente - Softphone)
+async captureSystem() {
+    this.systemStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { width: 1, height: 1 },  // Mínimo requerido
+        audio: true,
+        systemAudio: "include"            // Chrome 105+
+    });
+    
+    // Detener video (solo queremos audio)
+    const videoTrack = this.systemStream.getVideoTracks()[0];
+    videoTrack?.stop();
+    
+    this.systemSource = this.audioContext.createMediaStreamSource(this.systemStream);
+}
+```
+
+**Configuración de procesadores duales:**
+
+```mermaid
+sequenceDiagram
+    participant MIC as 🎤 Micrófono
+    participant SYS as 🖥️ Sistema
+    participant CTX as AudioContext
+    participant WS as WebSocket
+    
+    Note over MIC,SYS: Usuario selecciona "Ambos"
+    
+    MIC->>CTX: getUserMedia()
+    SYS->>CTX: getDisplayMedia()
+    
+    CTX->>CTX: Crea MicProcessor
+    CTX->>CTX: Crea SysProcessor
+    
+    par Procesamiento paralelo
+        loop Cada ~8ms
+            MIC->>CTX: Audio chunk
+            CTX->>WS: [0x01] + PCM data
+        end
+    and
+        loop Cada ~8ms
+            SYS->>CTX: Audio chunk
+            CTX->>WS: [0x02] + PCM data
+        end
+    end
+```
+
+**Diferencias entre APIs:**
+
+| Característica | getUserMedia (Mic) | getDisplayMedia (Sistema) |
+|---------------|-------------------|---------------------------|
+| Propósito | Capturar entrada de audio | Capturar salida de audio |
+| Permiso requerido | Micrófono | Compartir pantalla |
+| Diálogo del usuario | "Permitir micrófono" | "Compartir pantalla + audio" |
+| Opciones de audio | echoCancellation, noiseSuppression | systemAudio: "include" |
+| Video requerido | No | Sí (se descarta después) |
+| Soporte navegadores | Todos | Chrome/Edge (no Firefox/Safari) |
+
+**Creación de Chunks Virtuales:**
+
+El AudioWorklet procesa el audio en tiempo real y genera "chunks" o paquetes virtuales que se envían al servidor:
+
+```mermaid
+graph LR
+    subgraph "🎤 Fuente de Audio"
+        STREAM[MediaStream<br/>Audio continuo]
+    end
+    
+    subgraph "🔊 AudioContext 16kHz"
+        SOURCE[MediaStreamSource]
+        WORKLET[AudioWorkletNode]
+    end
+    
+    subgraph "📦 Chunks Virtuales"
+        CHUNK1[Chunk 1<br/>128 samples]
+        CHUNK2[Chunk 2<br/>128 samples]
+        CHUNK3[Chunk N<br/>128 samples]
+    end
+    
+    STREAM --> SOURCE --> WORKLET
+    WORKLET --> CHUNK1
+    WORKLET --> CHUNK2
+    WORKLET --> CHUNK3
+```
+
+**Características de los Chunks:**
+
+| Parámetro | Valor | Descripción |
+|-----------|-------|-------------|
+| Sample Rate | 16,000 Hz | Frecuencia de muestreo optimizada para voz |
+| Samples por Chunk | 128 | Tamaño del buffer del AudioWorklet |
+| Duración por Chunk | ~8 ms | 128 / 16000 = 0.008 segundos |
+| Formato entrada | Float32 | Rango -1.0 a 1.0 |
+| Formato salida | Int16 PCM | Rango -32768 a 32767 |
+| Bytes por Chunk | 256 + 1 | 128 samples × 2 bytes + 1 byte header |
+
+**Proceso de conversión en el AudioWorklet:**
+
+```javascript
+// 1. Recibe audio en Float32 (-1.0 a 1.0)
+const channelData = input[0];  // 128 samples
+
+// 2. Convierte a Int16 PCM (-32768 a 32767)
+const pcm = new Int16Array(channelData.length);
+for (let i = 0; i < channelData.length; i++) {
+    let s = Math.max(-1, Math.min(1, channelData[i]));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+}
+
+// 3. Envía al hilo principal
+this.port.postMessage(pcm.buffer);
+```
+
+**Estructura del paquete enviado por WebSocket:**
+
+```
+┌─────────────┬────────────────────────────────────┐
+│ Header      │ Audio Data                         │
+│ (1 byte)    │ (256 bytes = 128 samples × 2)      │
+├─────────────┼────────────────────────────────────┤
+│ 0x01 = Mic  │ PCM Int16 Little-Endian            │
+│ 0x02 = Sys  │                                    │
+│ 0x00 = Mix  │                                    │
+└─────────────┴────────────────────────────────────┘
+Total: 257 bytes por chunk (~8ms de audio)
+```
+
+**Flujo temporal de chunks:**
+
+```
+Tiempo (ms):  0     8     16    24    32    40    ...
+              │     │     │     │     │     │
+Chunks:       ├──1──┼──2──┼──3──┼──4──┼──5──┼──...
+              │     │     │     │     │     │
+WebSocket:    ●─────●─────●─────●─────●─────●─────
+              257B  257B  257B  257B  257B  257B
+```
 
 #### 2. Procesamiento en el Navegador
 El audio se procesa usando **AudioWorklet** a 16kHz:
